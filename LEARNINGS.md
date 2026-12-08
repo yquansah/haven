@@ -14,3 +14,9 @@ Grouped by date, newest first.
 - **Single large switch** (e.g. a 144-port Q3400 on InfiniBand): any-to-any in one hop with the fewest optics, but the whole fabric is one failure domain and growth stops at the port count.
 - **In practice, clusters are built for any GPU to any GPU** (rail-optimized leaf-spine). Rail-only only fits fixed, NCCL-only, single-tenant workloads.
 - **Inference rarely needs the cross-node fabric,** since most models fit on one node. The exceptions are prefill and decode running on different nodes (keep each pair in the same fabric) and mixture-of-experts models spread across nodes.
+- **Dual plane = two identical, fully separate fabrics.** Each GPU's 800G ConnectX-8 SuperNIC is split into 2x400G. One link goes to a leaf in Plane A, the other to a leaf in Plane B, so each GPU has 2 switch connections. The planes never connect to each other.
+- **The GPU sees one 800G NIC.** The SuperNIC handles everything else in hardware: it spreads traffic about 50/50 across the planes, tracks the health of each one, and fails over.
+- **Losing a plane costs bandwidth, not connectivity.** The impact is linear: a whole plane down leaves each GPU at 400G instead of 800G.
+- **Both planes connect to the same GPUs.** Each plane takes 1024 x 400G interfaces, which is 1024 GPUs in total (not 2048), with **2048 NIC-to-switch cables**.
+- **Scalable unit (SU) = 4 nodes = 32 GPUs = 64 x 400G links** (32 per plane). The RA grows in 4-node steps. Published sizes are 32, 64 and 128 nodes (256, 512 and 1024 GPUs), so the maximum is 32 SUs.
+- **Why two planes:** twice the bandwidth and fault isolation, with each plane only needing to reach 1024 endpoints. A single combined fabric would need 2048 ports and possibly another switch tier.

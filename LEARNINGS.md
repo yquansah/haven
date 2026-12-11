@@ -4,6 +4,23 @@ Grouped by date, newest first.
 
 ---
 
+## 2026-12-10 — CPU width, bitness, and threads vs. cores
+
+- **Throughput = IPC × clock.** Issue width (4/6/8-wide) caps IPC, and the narrowest pipeline stage sets the cap. Real code runs at 1–2 IPC on 4–8-wide cores.
+- **Width goes unused** because of dependency chains, cache misses (the reorder buffer fills during a DRAM stall), branch mispredicts (a wider core loses more slots per flush), and contention for execution ports. Wide cores need large reorder buffers to find independent work.
+- **To saturate a unit, keep latency × ports independent operations in flight.** For example, an FMA with 4-cycle latency on 2 ports needs 8 independent accumulators. One accumulator chain runs up to 8× slower on the same hardware.
+- **Wider cores cost more than they gain.** Rename, register-file and bypass logic grow roughly quadratically with width. x86's variable-length encoding makes wide decode hard, so x86 cores rely on µop caches. Arm64's fixed 4-byte instructions make wide decode cheap.
+- **SIMD width is work per instruction, not instructions per cycle.** It only helps code that vectorizes, and memory bandwidth limits it sooner.
+- **Diagnose with `perf stat` (IPC) and `perf stat --topdown`.** If the core is backend- or memory-bound, a wider core won't help; improve data locality instead.
+- **32-bit vs. 64-bit is register and pointer size,** not issue width or instruction size. Arm64 instructions are still 4 bytes.
+- **64-bit gains:** an address space beyond 4 GiB (2–3 GiB usable per process on 32-bit) and 64-bit math in one instruction. Most of x86-64's speedup came from what shipped with it: 16 general-purpose registers instead of 8, arguments passed in registers, guaranteed SSE2, and RIP-relative addressing.
+- **64-bit cost:** 8-byte pointers make pointer-heavy data structures bigger, which means more cache misses. The JVM's compressed oops avoid this only for heaps under about 32 GB, so a 33 GB heap can be slower than a 31 GB one. Keep `-Xmx` at about 31 GB or less.
+- **Cores vs. hardware threads.** A core is a full set of execution hardware: pipeline, execution units and private L1/L2 cache. A hardware thread (SMT/Hyper-Threading) is a second copy of only the architectural state (registers, program counter) on the same core. The OS sees each thread as a CPU (`nproc`, `lscpu` shows "Thread(s) per core: 2").
+- **SMT fills idle slots; it doesn't double throughput.** When one thread stalls on memory or a mispredict, the other uses the empty issue slots. That's typically worth +10–30% on stall-heavy code and ~0% (or a loss) on code that already saturates the core. Siblings share caches and ports, so they can slow each other down.
+- **In practice,** 2 vCPUs on most clouds are one physical core (two SMT siblings). Kubernetes CPU limits count hardware threads. Latency-sensitive or HPC jobs often disable SMT or pin to whole cores (CPU manager `static` + `full-pcpus-only`). Shared cores also leak data between siblings (L1TF, MDS), which is why some multi-tenant hosts turn SMT off.
+
+---
+
 ## 2026-12-07 — GPU cluster RDMA fabric design
 
 - **Downlinks = nodes × NICs per node.** 16 B300 nodes need 128 x 800G. Splitting each port into 2x400G doubles the port count and halves the speed per port.

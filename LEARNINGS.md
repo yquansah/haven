@@ -4,6 +4,19 @@ Grouped by date, newest first.
 
 ---
 
+## 2026-12-11 — Hardware events and `perf`
+
+- **The PMU counts micro-architectural events in hardware** at almost no cost to the program. Each core has a few fixed counters (instructions, cycles, ref-cycles) and 4–8 programmable ones, which are split between threads when SMT is on. The CPU supports hundreds of events but can only count as many at once as it has counters.
+- **Hardware events** (`cycles`, `instructions`, `branch-misses`, `cache-misses`) are generic names that the kernel maps to each CPU's own event codes. `cache-misses` usually means **last-level cache (LLC)** misses, not L1; check with `perf list -v`.
+- **Hardware cache events** are built from cache × operation × result, e.g. `L1-dcache-load-misses`, `LLC-load-misses`, `dTLB-load-misses`. Not every combination exists, and perf prints `<not supported>` for those.
+- **The generic names cover only a small subset.** Use vendor-named events (`mem_load_retired.l3_miss`, `perf list pmu`) or raw codes (`cpu/event=0xNN,umask=0xNN/`) for the rest. Software events (`page-faults`, `context-switches`) and tracepoints are kernel counters, not PMU counters.
+- **`perf stat` counts totals; `perf record` samples.** Sampling interrupts every N events and records where the code was. Add `:pp` for precise attribution (PEBS on Intel, IBS on AMD); without it, the sample can land a few instructions after the real cause (skid).
+- **Multiplexing:** request more events than there are counters and the kernel takes turns and scales the counts up. A `(66.67%)` in the output means the event was counted 67% of the time, so the number is an estimate. Put events you'll compute a ratio from in a group (`-e '{cycles,instructions}'`) so they're counted at the same time.
+- **Many cloud VMs don't expose the PMU** (hardware events show `<not supported>`). Containers need `CAP_PERFMON` and a permissive `kernel.perf_event_paranoid` on the host.
+- **Starting points:** `perf stat -d` (IPC plus L1/LLC misses), `perf stat --topdown` (where issue slots go), and `perf record -e LLC-load-misses:pp` (which code causes the misses).
+
+---
+
 ## 2026-12-10 — CPU width, bitness, and threads vs. cores
 
 - **Throughput = IPC × clock.** Issue width (4/6/8-wide) caps IPC, and the narrowest pipeline stage sets the cap. Real code runs at 1–2 IPC on 4–8-wide cores.

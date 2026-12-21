@@ -4,6 +4,27 @@ Grouped by date, newest first.
 
 ---
 
+## 2026-12-20 — Paging, the TLB, huge pages, and page faults
+
+- **A page is the unit of mapping, not of addressing.** Memory is still byte-addressable. The page is the granularity at which virtual memory maps to physical memory, and at which the kernel sets protection (read/write/execute), allocates, and swaps. Sizes: 4 KB on x86-64 (the usual Linux server case), 8 KB on SPARC, and 4/16/64 KB on Arm64 (16 KB on Apple Silicon). Check with `getconf PAGESIZE`.
+- **Every virtual address goes through the MMU,** from user space and the kernel alike. The TLB is the MMU's cache of translations, and lookup runs alongside the L1 cache lookup, so a hit costs almost nothing.
+- **A TLB miss is handled by hardware, not the OS.** On x86 a hardware page walker reads the 4-level (5 on newer CPUs) page tables, which costs tens to hundreds of cycles depending on whether the page-table entries are in the CPU caches. The OS gets involved only if the walk finds no valid entry, and that is a page fault.
+- **TLB reach = entries × page size.** About 1.5–2K second-level TLB entries × 4 KB is only about 6–8 MB. Hit rates are normally above 99%. They drop when the working set is much larger than the reach *and* is accessed randomly: databases, large JVM heaps, in-memory caches (Redis, memcached), and graph or ML workloads. A large sequential scan misses only once per page, which is predictable and cheap next to the data transfer.
+- **Huge pages (2 MB / 1 GB on x86) increase TLB reach by 512× or more** and shorten page walks. They aren't a free win, so measure before and after. There are two ways to get them:
+  - **Transparent Huge Pages (THP):** the kernel builds them automatically, but compaction and `khugepaged` can cause latency spikes and make programs use more memory than they need. Several databases, Redis among them, recommend THP `never` or `madvise`.
+  - **Explicit huge pages** (`hugetlbfs`, `vm.nr_hugepages`): reserved in advance and predictable. Databases and DPDK use them.
+- **A page fault means the MMU couldn't complete a translation:** the page-table entry is missing, or the access breaks the page's permissions. Faults are normal and constant, not errors.
+- **Keep the two layers apart: virtual address space vs. physical backing.** `malloc` and `mmap` create regions of virtual address space (VMAs) with no RAM behind them. Linux allocates physical pages lazily, on the first touch of each page (demand paging). That's why VSZ is usually much larger than RSS.
+- **There are three kinds of fault:**
+  - **Minor (soft), microseconds:** the page is valid and needs no disk I/O. Examples: first touch of new memory, a file page already in the page cache, or a write to a copy-on-write page after `fork`.
+  - **Major (hard):** the data must come from disk, either a swap-in or a file page not in the cache. That takes milliseconds on HDD, or tens to hundreds of µs on NVMe.
+  - **Invalid:** the address is in no VMA, or the access is forbidden. The result is `SIGSEGV`.
+- **The states a virtual page can be in:** not in the address space (touching it causes a segfault), in the address space but never touched (no physical page yet), resident in RAM, swapped out, or file-backed and evicted. A swapped-out page isn't "mapped to swap": its page-table entry is marked not-present and records where the page lives in swap, and touching it causes a major fault.
+- **Swap holds only anonymous memory** (heap, stack, private writable mappings). File-backed pages (mmap'd files, program code) never go to swap. Clean ones are dropped and read back from the file later.
+- **Diagnose with:** `perf stat -e page-faults,minor-faults,major-faults,dTLB-loads,dTLB-load-misses`, `ps -o pid,vsz,rss,min_flt,maj_flt -p <pid>`, `sar -B` (majflt/s), `vmstat 1` (si/so), `grep -i huge /proc/meminfo`, and `/sys/kernel/mm/transparent_hugepage/enabled`. A high rate of major faults or nonzero si/so usually means memory pressure. A high rate of minor faults usually just means heavy allocation or forking.
+
+---
+
 ## 2026-12-10 — CPU width, bitness, and threads vs. cores
 
 - **Throughput = IPC × clock.** Issue width (4/6/8-wide) caps IPC, and the narrowest pipeline stage sets the cap. Real code runs at 1–2 IPC on 4–8-wide cores.

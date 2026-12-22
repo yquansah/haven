@@ -4,6 +4,24 @@ Grouped by date, newest first.
 
 ---
 
+## 2026-12-22 — Out-of-band management (BMC, IPMI, Redfish) and data center firewalls
+
+- **A BMC is a small, separate computer on the server's motherboard.** It has its own firmware, network interface and users, and runs on standby power, so it works when the OS is hung, missing or powered off. Vendor versions include iDRAC (Dell), iLO (HPE) and OpenBMC.
+- **IPMI and Redfish are protocols for talking to the BMC.** IPMI is the older one: binary over UDP 623, with remote auth that exposes password hashes to offline cracking. Redfish is REST/JSON over HTTPS and also models firmware, BIOS and GPUs. Prefer Redfish for new automation; `ipmitool` is still handy for quick power and console work.
+- **Common tasks:** power control, setting PXE boot for provisioning, serial console, sensors, the hardware event log (ECC, PSU, thermal), firmware and BIOS updates, and mounting an ISO remotely.
+- **A DGX node connects to four separate networks:** out-of-band (OOB), in-band management (SSH, PXE, Kubernetes/Slurm), storage, and compute (GPU to GPU). In the DGX H100 SuperPOD, the OOB link is one 1GbE RJ45 cable from the BMC port to an SN2201 switch. The OOB network also reaches switch management ports, storage and PDUs.
+- **Make OOB redundant above the server, not at it.** Most servers have only one BMC port, so a second access switch per rack adds cost without helping. A failed cable loses management of one server; a failed OOB uplink, router or WAN path loses a rack or the whole site. Spend on dual uplinks, a redundant OOB router/firewall and an independent WAN path (LTE works), and keep a spare switch on site.
+- **Losing OOB doesn't stop workloads,** only remote power, console and BMC telemetry. The exception is HA fencing that depends on BMCs, which needs a second method such as switched PDUs. How much redundancy to buy depends mostly on how quickly someone can reach the rack.
+- **OOB must not depend on production,** including its DNS, VPN, authentication and firewall. Otherwise one outage takes out both. Monitor BMC reachability too, because OOB failures are silent until you need it.
+- **BMC access is effectively physical access.** Put it on an isolated network behind a VPN or bastion, and change default credentials. Watch for shared-NIC mode (NCSI), which puts BMC traffic on a production port, sometimes as a silent failover.
+- **Leaf switches uplink to spines, not firewalls.** Firewalls sit where traffic crosses a trust boundary, usually as an HA pair attached to border leaves. In a deployment of a few racks, leaves often do uplink straight to the firewall pair, which then limits all traffic between VLANs.
+- **Keep stateful firewalls out of the leaf-spine path.** They cost far more per Gb/s than switches, and ECMP can send the two directions of a flow through different firewalls, which drops it. For traffic inside the fabric, use VRFs and switch ACLs, then host firewalls, NetworkPolicies or DPUs.
+- **Firewall by network:** in-band/internet edge yes, OOB yes (its own small one), storage usually not inline, compute fabric no. RDMA bypasses the host kernel, so iptables generally doesn't see it; isolate it physically or with InfiniBand partition keys.
+- **Size firewalls for throughput with inspection turned on,** which is well below the headline number, and so that one unit can carry the full load. Give bulk dataset transfers a separate path. Rack the OOB network and firewall first, since provisioning often depends on them.
+- **Diagnose with:** `ipmitool -I lanplus -H <bmc> -U <user> -E` plus `chassis power status`, `sdr elist` (sensors), `sel elist` (event log) or `sol activate` (console), and `curl -k -u <user> https://<bmc>/redfish/v1/Systems`. If the BMC itself hangs, `ipmitool mc reset cold` restarts it, normally without touching the host. Run that from the host OS if the BMC is off the network.
+
+---
+
 ## 2026-12-20 — Paging, the TLB, huge pages, and page faults
 
 - **A page is the unit of mapping, not of addressing.** Memory is still byte-addressable. The page is the granularity at which virtual memory maps to physical memory, and at which the kernel sets protection (read/write/execute), allocates, and swaps. Sizes: 4 KB on x86-64 (the usual Linux server case), 8 KB on SPARC, and 4/16/64 KB on Arm64 (16 KB on Apple Silicon). Check with `getconf PAGESIZE`.
